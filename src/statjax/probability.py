@@ -1,6 +1,6 @@
 import jax.numpy as jnp
 from jax.scipy.special import betainc
-from oryx.distributions import Gamma
+from tensorflow_probability.substrates.jax.distributions import Gamma
 
 
 """

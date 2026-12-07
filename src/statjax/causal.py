@@ -1,7 +1,7 @@
 
 from types import SimpleNamespace
 import jax.numpy as jnp
-from src.statjax.util import process_input
+from . util import process_input
 from functools import partial
 from . import OLS
 from copy import deepcopy
@@ -102,6 +102,14 @@ class PropensityScoreEstimator(CausalEstimator):
         self.propensity_model = self.propensity_model.fit(pd.DataFrame(self.X), self.D)
         self.propensities = self.propensity_model.predict(pd.DataFrame(self.X))
 
+        # Check for propensities at extremes (0 or 1)
+        if jnp.any(self.propensities == 0.0) or jnp.any(self.propensities == 1.0):
+            raise ValueError(
+                f"Propensity scores contain 0 or 1, which will produce NaN in ATE calculation. "
+                f"The user-supplied propensity model is generating extreme values. "
+                f"Options: (1) Increase delta from {self.delta} to exclude extreme propensities, "
+                f"or (2) use a different propensity model that avoids exact 0 or 1."
+            )
 
         retained = jnp.array((self.propensities > self.delta) & (self.propensities < 1-self.delta), dtype=float)
 
@@ -110,9 +118,16 @@ class PropensityScoreEstimator(CausalEstimator):
         yj = jnp.array(self.y.values.ravel())
         Dj = jnp.array(self.D.values.ravel())
         
-        self.expectation[0] = jnp.sum((yj * retained * (1-Dj) /(1- self.propensities) ) )/ jnp.sum(retained) # sphaggetti code to do boolean indexing in jax
+        self.expectation[0] = jnp.sum((yj * retained * (1-Dj) /(1- self.propensities) ) )/ jnp.sum(retained)
         self.expectation[1] = jnp.sum( (yj * retained * (Dj) /(self.propensities) ))/ jnp.sum(retained)
 
+        # Check for NaN in results
+        if jnp.any(~jnp.isfinite(jnp.asarray(self.expectation))):
+            raise ValueError(
+                "NaN or Inf detected in propensity score ATE calculation. "
+                "This typically occurs when propensity scores are 0 or 1. "
+                "Verify that your propensity model is well-calibrated and consider increasing delta."
+            )
 
         self.ate =   self.expectation[1] - self.expectation[0]
         return self
@@ -132,6 +147,15 @@ class DREstimator():
 
         self.propensity_model = self.propensity_model.fit(pd.DataFrame(self.X), self.D)
         self.propensities = self.propensity_model.predict(pd.DataFrame(self.X))
+
+        # Check for propensities at extremes (0 or 1)
+        if jnp.any(self.propensities == 0.0) or jnp.any(self.propensities == 1.0):
+            raise ValueError(
+                f"Propensity scores contain 0 or 1, which will produce NaN in ATE calculation. "
+                f"The user-supplied propensity model is generating extreme values. "
+                f"Options: (1) Increase delta from {self.delta} to exclude extreme propensities, "
+                f"or (2) use a different propensity model that avoids exact 0 or 1."
+            )
 
         retained = jnp.array((self.propensities > self.delta) & (self.propensities < 1-self.delta), dtype=float)
 
@@ -160,6 +184,15 @@ class DREstimator():
         E1 = (Dj/(self.propensities.ravel()))* (yj - self.Y1)  + self.Y1
 
         effects = (E1 - E0 )*retained
+
+        # Check for NaN in results
+        if jnp.any(~jnp.isfinite(effects)):
+            raise ValueError(
+                "NaN or Inf detected in doubly-robust ATE calculation. "
+                "This typically occurs when propensity scores are 0 or 1, or when outcome model predictions are invalid. "
+                "Verify that your propensity model is well-calibrated and consider increasing delta."
+            )
+
         self.ate = (effects).mean() / retained.mean()
 
         return self

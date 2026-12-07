@@ -56,7 +56,7 @@ def nn_fit(X,y, model,loss_function, regularization = lambda X,beta : 0,  epochs
 
     def cond_fn(args):
       _, _, i, history = args
-      return (i < epochs) & (jnp.abs(history[i - 1] - history[i]) > ctol)
+      return (i < epochs) & ((i < 2) | (jnp.abs(history[i - 1] - history[i - 2]) > ctol))
     
     # initialize arguments
 
@@ -96,6 +96,7 @@ class NNRegression():
 
         self.model = self.model(X_jnp.shape[1])
 
+        kwargs.setdefault("optimizer", self.optimizer)
         params, history = nn_fit(X_jnp, y_jnp, self.model, self.loss_fn, self.regularization, **kwargs)
         self.params = params
         self.history = history

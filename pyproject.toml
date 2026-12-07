@@ -1,6 +1,6 @@
 [project]
 name = "statjax"
-version = "0.0.8a"
+version = "0.0.9"
 
 authors = [
   { name="Sam Jones"},
@@ -9,7 +9,7 @@ authors = [
 description = "Data science tools built with a Jax backend."
 readme = "README.md"
 
-requires-python = ">=3.11"
+requires-python = ">=3.12"
 
 classifiers = [
     "Programming Language :: Python :: 3",
@@ -17,7 +17,35 @@ classifiers = [
     "Operating System :: OS Independent",
 ]
 
-dependencies = [ "jax", "jaxlib", "oryx", "optax", "formulaic", "numpy<2.0.0", "pandas"]
+dependencies = [
+    "jax>=0.12.1,<0.13",
+    "numpy>=2.2",
+    "tfp-nightly>=0.26.0.dev20261206,<0.27",
+    "distrax>=0.1.9,<0.2",
+    "optax",
+    "formulaic",
+    "pandas",
+    "blackjax",
+    "flax",
+]
+
+[project.optional-dependencies]
+test = [
+    "pytest",
+    "pytest-cov",
+    "scipy",
+    "scikit-learn>=1.9.1",
+    "statsmodels>=0.15.0",
+    "econml>=0.17.1",
+]
+
 [build-system]
-requires = ["setuptools", "wheel", "jax", "jaxlib",  "oryx", "optax", "formulaic", "numpy<2.0.0", "pandas"]
+requires = ["setuptools", "wheel"]
 build-backend = "setuptools.build_meta"
+
+[tool.coverage.run]
+source = ["statjax"]
+omit = ["*/statjax/nlm.py"]
+
+[tool.coverage.report]
+precision = 2

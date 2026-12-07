@@ -1,0 +1,46 @@
+name: Tests
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_call:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install tested dependency set
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e '.[test]' \
+            'jax==0.12.1' 'jaxlib==0.12.1' 'numpy==2.5.5' \
+            'tfp-nightly==0.26.0.dev20261206' 'distrax==0.1.9' \
+            'optax==0.2.9' 'flax==0.12.12' 'blackjax==1.7.1' \
+            'formulaic==1.2.2' 'pandas==3.1.2' 'scipy==1.18.1' \
+            'pytest==9.2.0' 'pytest-cov==7.1.0' \
+            'scikit-learn==1.9.1' 'statsmodels==0.15.0' 'econml==0.17.1'
+          python -m pip check
+      - name: Run tests and collect coverage
+        run: |
+          python -m pytest -q --cov=statjax --cov-report=term-missing \
+            --cov-report=json:coverage.json --cov-fail-under=100
+      - name: Verify the coverage inventory
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+
+          root = Path("src/statjax")
+          expected = {path.as_posix() for path in root.rglob("*.py") if path != root / "nlm.py"}
+          report = json.loads(Path("coverage.json").read_text())
+          actual = set(report["files"])
+          if actual != expected:
+              raise SystemExit(f"Coverage inventory mismatch: missing={expected - actual}, extra={actual - expected}")
+          if report["totals"]["missing_lines"] or report["totals"]["excluded_lines"]:
+              raise SystemExit("Coverage must contain zero missing or excluded statements.")
+          PY

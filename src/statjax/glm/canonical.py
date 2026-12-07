@@ -1,6 +1,7 @@
 from . import GLM
+from .glm import glm_init_beta
 from . links import *
-from oryx.distributions import Normal,Bernoulli, Poisson, InverseGaussian
+from tensorflow_probability.substrates.jax.distributions import Normal, Bernoulli, Poisson, InverseGaussian
 from . . probability import GammaNEF
 
 
@@ -12,13 +13,21 @@ class NormalGLM(GLM):
 
 def zero_intializer(X, *args, **kwargs):
     return jnp.zeros(X.shape[1])
+
+def bernoulli_distribution(mu):
+    return Bernoulli(probs=mu)
+
+def poisson_initializer(X, y, link, inverse_link, error_distribution, aux_params):
+    return glm_init_beta(X, jnp.maximum(y, 0.1), link, inverse_link, error_distribution, aux_params)
+
 class BernoulliGLM(GLM):
     def __init__(self, link  = logit_link, **kwargs):
-        return super().__init__(link, Bernoulli, initializer =zero_intializer, **kwargs)
+        return super().__init__(link, bernoulli_distribution, initializer =zero_intializer, **kwargs)
 
 
 class PoissonGLM(GLM):
     def __init__(self, link = log_link, **kwargs):
+        kwargs.setdefault("initializer", poisson_initializer)
         super().__init__(link, Poisson, **kwargs)
 
 

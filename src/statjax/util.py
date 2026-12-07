@@ -4,9 +4,9 @@ from jax.nn import one_hot as jnn_one_hot
 from jax import jit, vmap
 
 import pandas as pd
+import numpy as np
 from formulaic import ModelMatrix, model_matrix
 
-import numpy
 from typing import List
 from warnings import warn
 
@@ -27,7 +27,7 @@ out (jnp.array): The one-hot encoded matrix.
 
 '''
 def one_hot(arr, return_map = False):
-    unique_values, indices = numpy.unique(arr, return_inverse=True, axis = 0)
+    unique_values, indices = np.unique(arr, return_inverse=True, axis = 0)
 
     out = jnn_one_hot(indices, len(unique_values))
     if return_map:
@@ -190,12 +190,9 @@ def parse_input(input: jnp.array | List[str], df: pd.DataFrame) -> jnp.array:
     elif df is not None: # df and non-jnp.ndarray X
         jnp_output = jnp.array(df[input].values)
 
-    elif df is None and not isinstance(input, jnp.ndarray): # no df, non-jnp.ndarray X
+    else: # no df, non-jnp.ndarray X
         jnp_output = jnp.array(input) # this will throw error if conversion impossible
         warn("arraylike argument is not a jnp.ndarray: converting to jnp.ndarray.")
-
-    else:
-        raise ValueError("Could not parse input. Please pass a jnp.ndarray or a dataframe with the appropriate columns.")
         
     assert isinstance(jnp_output, jnp.ndarray)
 

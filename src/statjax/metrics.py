@@ -63,9 +63,11 @@ float: adjusted R-squared value
 
 
 @jit
-def adj_r2(y,yhat, X):
-    n,p = X.shape
-    return 1 - (1 - r2(y,yhat)) * (n-1)/(n-p-1)
+def adj_r2(y, yhat, X, has_intercept=True):
+    n = X.shape[0]
+    rank = jnp.linalg.matrix_rank(X)
+    total = jnp.where(has_intercept, jnp.sum((y - jnp.mean(y)) ** 2), jnp.sum(y ** 2))
+    return 1 - jnp.sum((y - yhat) ** 2) / total * (n - has_intercept) / (n - rank)
 
 '''
 f_test: Compute the F-statistic for a set of predictions.
@@ -81,21 +83,21 @@ float: F-statistic
 
 
 @jit
-def f_test(y, yhat, X):
-    k = X.shape[1]
+def f_test(y, yhat, X, has_intercept=True):
+    rank = jnp.linalg.matrix_rank(X)
     # Calculate the residual sum of squares
     sse = jnp.sum((y - yhat) ** 2)
     
     # Calculate the total sum of squares
-    sst = jnp.sum((y - jnp.mean(y)) ** 2)
+    sst = jnp.where(has_intercept, jnp.sum((y - jnp.mean(y)) ** 2), jnp.sum(y ** 2))
     
     # Calculate the regression sum of squares
     ssr = sst - sse
     
     # Degrees of freedom
     n = X.shape[0]  # Number of observations
-    df_regression = k
-    df_residual = n - k - 1
+    df_regression = rank - has_intercept
+    df_residual = n - rank
     
     # Mean square regression and residual
     msr = ssr / df_regression

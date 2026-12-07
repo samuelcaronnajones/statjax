@@ -3,7 +3,7 @@ import jax.numpy as jnp
 import pandas as pd
 
 from .util import one_hot, process_input
-from .metrics import r2
+from .metrics import r2, adj_r2
 
 from jax.scipy.linalg import solve
 
@@ -108,9 +108,10 @@ def calculate_adjusted_r2(r2_score, n, k):
     return adjusted_r2
 
 def fit_r2_adj(obj):
-    r2_score =  r2(obj.y.values.ravel(), obj.predict(obj.X)).item()
-    n, k = obj.X.shape
-    return calculate_adjusted_r2(r2_score, n, k)
+    return adj_r2(
+        obj.y.values.ravel(), obj.predict(obj.X), obj.X.values,
+        has_intercept="Intercept" in obj.X.columns,
+    ).item()
 
 
 

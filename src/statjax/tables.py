@@ -58,6 +58,7 @@ class RegressionTable:
     _auto_stats = [('n', 'nobs'),
                    ('r2', 'r2'),
                    ('adj_r2', 'r2_adj'),
+                   ('pseudo_r2', 'pseudo_r2'),
                    ("AIC", "AIC"),
                     ("BIC", "BIC"),
                    ('residual_std_err', 'resid_std_err'),
@@ -82,7 +83,7 @@ class RegressionTable:
         Does not effect any of the underlying model data.
         """
         self.title_text = None
-        self.show_header = True
+        self.header = True
         self.dep_var_name = 'Dependent variable: '
         self.column_labels = None
         self.column_separators = None
@@ -100,6 +101,7 @@ class RegressionTable:
         self.show_n = True
         self.show_r2 = True
         self.show_adj_r2 = True
+        self.show_pseudo_r2 = True
         self.show_residual_std_err = True
         self.show_f_statistic = True
         self.show_dof = True
@@ -148,43 +150,46 @@ class RegressionTable:
         data['dependent_variable'] = y_var
         data["cov_values"] = pd.Series((beta).ravel(), index = data['cov_names'])
 
-        n = X.shape[0]  
-        k = X.shape[1]
+        n = X.shape[0]
+        rank = int(jnp.linalg.matrix_rank(X))
+        has_intercept = "Intercept" in X_var
+        k = rank - int(has_intercept)
 
         data["nobs"] = n
-
-        if X_var[0] == "Intercept": # to prevent double-counting (i think)
-            k = k -1
-            # data['degree_freedom'] = n - k - 1
-        # else:
-             # data['degree_freedom'] = n - k
-        data["degree_freedom"] = n-1
-        data['degree_freedom_resid'] = n-k
-        
-        # data['degree_freedom'] +1 - k
+        data["df_model"] = k
+        data["df_resid"] = n - rank
+        data["degree_freedom"] = k
+        data['degree_freedom_resid'] = n - rank
 
         yhat = model.predict(model.X)
     
-        f = f_test(y, yhat, X)
-        fp = 1-f_distribution_cdf(f, n-1,  data['degree_freedom'])
-
-        data['f_statistic'] = f_test(y,yhat,X)
-        data['f_p_value'] = fp
+        if k > 0 and data["df_resid"] > 0:
+            f = f_test(y, yhat, X, has_intercept)
+            data['f_statistic'] = f
+            data['f_p_value'] = 1 - f_distribution_cdf(f, k, data["df_resid"])
+        else:
+            data['f_statistic'] = None
+            data['f_p_value'] = None
 
 
         data["r2"] = r2(y,yhat)
-        # data['r2_adj'] = adj_r2(y,yhat,X)
+        total = jnp.sum((y - jnp.mean(y)) ** 2) if has_intercept else jnp.sum(y ** 2)
+        data['r2_adj'] = (
+            adj_r2(y, yhat, X, has_intercept)
+            if n > rank and total > 0 else None
+        )
 
         data['resid_std_err'] = None # jnp.sqrt(mse(y,yhat) * n / (n-k))
 
         try: # 
             se = model.se
             t = jnp.abs(beta.ravel() / se)
-            p = 2 * (1-t_distribution_cdf(t,  data['degree_freedom']))
-
             data["cov_std_err"] = pd.Series(se.ravel(), index = data['cov_names'])
-
-            data["p_values"] = pd.Series(p.ravel(), index = data['cov_names'])
+            if data["df_resid"] > 0:
+                p = 2 * (1-t_distribution_cdf(t, data["df_resid"]))
+                data["p_values"] = pd.Series(p.ravel(), index = data['cov_names'])
+            else:
+                data["p_values"] = None
 
         except AttributeError:
             data["cov_std_err"] = None
@@ -201,9 +206,19 @@ class RegressionTable:
 
         
 
-        unimplemented = ['pseudo_r2','r2_adj', "df_model", "df_resid", "conf_int_low_values", "conf_int_high_values"]
-        for u in unimplemented:
-            data[u] = None
+        ci = getattr(model, "ci", None)
+        if ci is None:
+            data["conf_int_low_values"] = None
+            data["conf_int_high_values"] = None
+        else:
+            ci = jnp.asarray(ci)
+            if ci.shape != (2, len(X_var)):
+                raise ValueError(f"Expected confidence intervals with shape (2, {len(X_var)}), got {ci.shape}.")
+            data["conf_int_low_values"] = pd.Series(ci[0], index=X_var)
+            data["conf_int_high_values"] = pd.Series(ci[1], index=X_var)
+
+        from .glm.glm import GLM, glm_pseudo_r2
+        data["pseudo_r2"] = glm_pseudo_r2(model) if isinstance(model, GLM) else None
 
         return data
     
@@ -264,7 +279,7 @@ class RegressionTable:
 
     def dependent_variable_name(self, name):
         assert type(name) == str, 'Please input a string to use as the depedent variable name'
-        self.dependent_variable = name
+        self.dependent_variable = [name] * self.num_models
 
     def covariate_order(self, cov_names):
         missing = set(cov_names).difference(set(self.cov_names))
@@ -359,6 +374,11 @@ class Renderer:
 
         self.table = table
         self.kwargs = kwargs
+        if table.confidence_intervals:
+            missing = [str(i + 1) for i, md in enumerate(table.model_data)
+                       if md["conf_int_low_values"] is None or md["conf_int_high_values"] is None]
+            if missing:
+                raise ValueError(f"Confidence intervals are unavailable for model(s): {', '.join(missing)}.")
 
     def __getattribute__(self, key):
         """
@@ -449,6 +469,7 @@ class HTMLRenderer(Renderer):
     _stats_labels = {'n' : 'Observations',
                      'r2' : 'R<sup>2</sup>',
                      'adj_r2' : 'Adjusted R<sup>2</sup>',
+                     'pseudo_r2' : 'McFadden pseudo-R<sup>2</sup>',
                      'residual_std_err' : 'Residual Std. Error',
                      'f_statistic' : 'F Statistic',
                      'AIC': 'AIC',
@@ -462,8 +483,8 @@ class HTMLRenderer(Renderer):
 
     def generate_header(self):
         header = ''
-        if not self.show_header:
-            return header
+        if not self.header:
+            return '<table style="text-align:center">'
 
         if self.title_text is not None:
             header += self.title_text + '<br>'
@@ -570,7 +591,7 @@ class HTMLRenderer(Renderer):
         for md in self.model_data:
             if cov_name in md['cov_names']:
                 cov_text += f'<td{spacing}>'
-                if md["cov_std_err"] is not None:
+                if self.confidence_intervals or md["cov_std_err"] is not None:
                     cov_text += '('
                     if self.confidence_intervals:
                         cov_text += self._float_format(md['conf_int_low_values'][cov_name]) + ' , '
@@ -590,10 +611,10 @@ class HTMLRenderer(Renderer):
         Generate the footer of the table where
         model summary section is.
         """
-        footer = '<td colspan="' + str(self.num_models + 1) + '" style="border-bottom: 1px solid black"></td></tr>'
+        footer = '<tr><td colspan="' + str(self.num_models + 1) + '" style="border-bottom: 1px solid black"></td></tr>'
 
         if not self.show_footer:
-            return footer
+            return footer + '</table>'
         footer += self.generate_custom_lines(LineLocation.FOOTER_TOP)
 
         for attr, stat in RegressionTable._auto_stats:
@@ -619,7 +640,7 @@ class HTMLRenderer(Renderer):
 
     def generate_stat(self, stat, label):
         values = self._generate_stat_values(stat)
-        if not any(values):
+        if not any(value is not None for value in values):
             return ''
 
         formatter = self._formatters.get(stat, self._float_format)
@@ -668,6 +689,7 @@ class LaTeXRenderer(Renderer):
     _stats_labels = {'n' : 'Observations',
                      'r2' : '$R^2$',
                      'adj_r2' : 'Adjusted $R^2$',
+                     'pseudo_r2' : "McFadden pseudo-$R^2$",
                      'residual_std_err' : 'Residual Std. Error',
                      'f_statistic' : 'F Statistic',
                      'AIC': 'AIC', 
@@ -705,17 +727,16 @@ class LaTeXRenderer(Renderer):
         header = ''
         if not only_tabular:
             header += '\\begin{table}[!htbp] \\centering\n'
-            if not self.show_header:
-                return header
-
-            if self.title_text is not None:
+            if self.header and self.title_text is not None:
                 header += '  \\caption{' + self.title_text + '}\n'
 
-            if self.table_label is not None:
+            if self.header and self.table_label is not None:
                 header += '  \\label{' + self.table_label + '}\n'
 
         content_columns = 'c' * self.num_models
         header += '\\begin{tabular}{@{\\extracolsep{5pt}}l' + content_columns + '}\n'
+        if not self.header:
+            return header
         header += '\\\\[-1.8ex]\\hline\n'
         header += '\\hline \\\\[-1.8ex]\n'
         header += self.generate_custom_lines(LineLocation.HEADER_TOP)
@@ -809,7 +830,7 @@ class LaTeXRenderer(Renderer):
         for cov_name in self.cov_names:
             body += self.generate_cov_rows(cov_name)
             if insert_empty_rows:
-                body += '\\\\\n  ' + '& '*len(self.num_models)
+                body += '\\\\\n  ' + '& '*self.num_models
             body += cov_end
         body += self.generate_custom_lines(LineLocation.BODY_BOTTOM)
 
@@ -848,7 +869,7 @@ class LaTeXRenderer(Renderer):
         cov_text = '\\\\\n'
 
         for md in self.model_data:
-            if cov_name in md['cov_names'] and md['cov_std_err'] is not None:
+            if cov_name in md['cov_names'] and (self.confidence_intervals or md['cov_std_err'] is not None):
                 cov_text += '& ('
                 if self.confidence_intervals:
                     cov_text += self._float_format(md['conf_int_low_values'][cov_name]) + ' , '
@@ -870,6 +891,9 @@ class LaTeXRenderer(Renderer):
         footer = '\\hline \\\\[-1.8ex]\n'
 
         if not self.show_footer:
+            footer += '\\end{tabular}'
+            if not only_tabular:
+                footer += '\n\\end{table}'
             return footer
         footer += self.generate_custom_lines(LineLocation.FOOTER_TOP)
 
@@ -899,7 +923,7 @@ class LaTeXRenderer(Renderer):
 
     def generate_stat(self, stat, label):
         values = self._generate_stat_values(stat)
-        if not any(values):
+        if not any(value is not None for value in values):
             return ''
 
         formatter = self._formatters.get(stat, self._float_format)
